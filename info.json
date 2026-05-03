@@ -1,0 +1,11 @@
+{
+  "participants": ["pedreiro.de.software"],
+  "social": [
+    "https://github.com/nicolasmmb",
+    "https://www.instagram.com/pedreiro.de.software/",
+    "https://www.linkedin.com/in/nicolasmmb/"
+  ],
+  "source-code-repo": "https://github.com/nicolasmmb/backend-war-py",
+  "stack": ["python", "fastapi", "numpy", "nginx", "docker-compose"],
+  "open_to_work": false
+}

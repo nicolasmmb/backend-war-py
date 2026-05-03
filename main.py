@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+import threading
 from datetime import datetime
 from typing import List, Optional
 
@@ -22,7 +23,7 @@ LABELS_FILE = "labels.npy"
 K = 5
 THRESHOLD = 0.6
 
-app = FastAPI()
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 X = None
 y = None
@@ -31,6 +32,7 @@ MCC_RISK = {}
 NORM = {}
 IS_READY = False
 STARTUP_ERROR = None
+TLS = threading.local()
 
 
 # -----------------------------
@@ -152,6 +154,15 @@ def warmup():
     knn(q1)
 
 
+def get_distance_buffer():
+    dists = getattr(TLS, "dists", None)
+    size = X.shape[0]
+    if dists is None or dists.shape[0] != size:
+        dists = np.empty(size, dtype=np.float32)
+        TLS.dists = dists
+    return dists
+
+
 # -----------------------------
 # VECTORIZATION (14 DIM)
 # -----------------------------
@@ -219,7 +230,8 @@ def knn(q):
     # Squared Euclidean distance:
     # ||x-q||^2 = ||x||^2 + ||q||^2 - 2*(x·q)
     q_norm_sq = float(np.dot(q, q))
-    dists = X @ q
+    dists = get_distance_buffer()
+    np.dot(X, q, out=dists)
     dists *= -2.0
     dists += X_NORM_SQ
     dists += q_norm_sq
