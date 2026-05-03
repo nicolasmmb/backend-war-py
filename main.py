@@ -135,10 +135,21 @@ def load_data():
 
     X = np.load(VECTORS_FILE, mmap_mode="r")
     y = np.load(LABELS_FILE, mmap_mode="r")
-    # Precompute ||x||^2 once. This removes the huge per-request X-q allocation.
+
     X_NORM_SQ = np.sum(X * X, axis=1, dtype=np.float32)
 
     print("Dataset carregado:", X.shape)
+
+
+def warmup():
+    # Force a linear read over precomputed norms to warm file-backed pages.
+    _ = float(np.sum(X_NORM_SQ, dtype=np.float64))
+
+    # Warm BLAS/Numpy path used by knn with a couple of synthetic queries.
+    q0 = np.zeros(14, dtype=np.float32)
+    q1 = np.ones(14, dtype=np.float32)
+    knn(q0)
+    knn(q1)
 
 
 # -----------------------------
@@ -225,7 +236,7 @@ def knn(q):
 # ENDPOINTS
 # -----------------------------
 @app.get("/ready")
-def ready():
+async def ready():
     if IS_READY:
         return {"status": "ok"}
 
@@ -237,7 +248,7 @@ def ready():
 
 
 @app.post("/fraud-score")
-def fraud_score(payload: FraudRequest):
+async def fraud_score(payload: FraudRequest):
     q = vectorize(payload)
     approved, score = knn(q)
 
@@ -256,6 +267,7 @@ def startup():
     try:
         load_configs()
         load_data()
+        warmup()
         IS_READY = True
     except Exception as exc:
         STARTUP_ERROR = str(exc)
@@ -268,4 +280,11 @@ def startup():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app:app", host="0.0.0.0", port=9999)
+    uvicorn.run(
+        "main:app",
+        host="0.0.0.0",
+        port=9999,
+        reload=False,
+        access_log=False,
+        workers=1,
+    )
