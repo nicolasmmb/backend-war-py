@@ -6,6 +6,7 @@ from typing import List, Optional
 
 import numpy as np
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 # -----------------------------
@@ -25,8 +26,11 @@ app = FastAPI()
 
 X = None
 y = None
+X_NORM_SQ = None
 MCC_RISK = {}
 NORM = {}
+IS_READY = False
+STARTUP_ERROR = None
 
 
 # -----------------------------
@@ -124,13 +128,15 @@ def convert_dataset():
 
 
 def load_data():
-    global X, y
+    global X, y, X_NORM_SQ
 
     if not os.path.exists(VECTORS_FILE):
         convert_dataset()
 
     X = np.load(VECTORS_FILE, mmap_mode="r")
     y = np.load(LABELS_FILE, mmap_mode="r")
+    # Precompute ||x||^2 once. This removes the huge per-request X-q allocation.
+    X_NORM_SQ = np.sum(X * X, axis=1, dtype=np.float32)
 
     print("Dataset carregado:", X.shape)
 
@@ -177,17 +183,35 @@ def vectorize(p: FraudRequest):
     v12 = MCC_RISK.get(m.mcc, 0.5)
     v13 = clamp(m.avg_amount / max_merch)
 
-    return np.array(
-        [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13], dtype=np.float32
-    )
+    q = np.empty(14, dtype=np.float32)
+    q[0] = v0
+    q[1] = v1
+    q[2] = v2
+    q[3] = v3
+    q[4] = v4
+    q[5] = v5
+    q[6] = v6
+    q[7] = v7
+    q[8] = v8
+    q[9] = v9
+    q[10] = v10
+    q[11] = v11
+    q[12] = v12
+    q[13] = v13
+    return q
 
 
 # -----------------------------
 # KNN
 # -----------------------------
 def knn(q):
-    diff = X - q
-    dists = np.sum(diff * diff, axis=1)
+    # Squared Euclidean distance:
+    # ||x-q||^2 = ||x||^2 + ||q||^2 - 2*(x·q)
+    q_norm_sq = float(np.dot(q, q))
+    dists = X @ q
+    dists *= -2.0
+    dists += X_NORM_SQ
+    dists += q_norm_sq
 
     idx = np.argpartition(dists, K - 1)[:K]
 
@@ -202,7 +226,14 @@ def knn(q):
 # -----------------------------
 @app.get("/ready")
 def ready():
-    return {"status": "ok"}
+    if IS_READY:
+        return {"status": "ok"}
+
+    content = {"status": "starting"}
+    if STARTUP_ERROR is not None:
+        content["error"] = STARTUP_ERROR
+
+    return JSONResponse(status_code=503, content=content)
 
 
 @app.post("/fraud-score")
@@ -218,8 +249,17 @@ def fraud_score(payload: FraudRequest):
 # -----------------------------
 @app.on_event("startup")
 def startup():
-    load_configs()
-    load_data()
+    global IS_READY, STARTUP_ERROR
+
+    IS_READY = False
+    STARTUP_ERROR = None
+    try:
+        load_configs()
+        load_data()
+        IS_READY = True
+    except Exception as exc:
+        STARTUP_ERROR = str(exc)
+        raise
 
 
 # -----------------------------
